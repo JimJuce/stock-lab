@@ -59,11 +59,17 @@ onUnmounted(() => clearInterval(timer))
             :to="tab.path"
             class="nav-link px-3 py-1.5 rounded-[8px] border border-transparent text-text-dim text-[13px] font-medium transition-all duration-160 hover:text-text hover:bg-[#ffffff0a]"
             custom
-            v-slot="{ isActive }"
+            v-slot="{ isActive, navigate }"
           >
-            <i :class="tab.icon" class="w-4 h-4 mr-1.5" />
-            {{ tab.name }}
-            <i v-if="isActive" class="absolute top-0 left-1/2 -translate-x-1/2 w-[60%] h-[2px] bg-gradient-to-r from-magenta to-cyan rounded-full" />
+            <a
+              class="flex items-center gap-1.5"
+              @click="navigate"
+              href="javascript:void(0)"
+            >
+              <i :class="tab.icon" class="w-4 h-4 mr-1.5" />
+              {{ tab.name }}
+              <i v-if="isActive" class="absolute top-0 left-1/2 -translate-x-1/2 w-[60%] h-[2px] bg-gradient-to-r from-magenta to-cyan rounded-full" />
+            </a>
           </router-link>
         </nav>
 
@@ -102,13 +108,19 @@ onUnmounted(() => clearInterval(timer))
         :to="tab.path"
         class="bottom-nav-item flex flex-col items-center justify-center gap-0.5 min-h-[46px] text-text-dim text-[11px] font-medium transition-all duration-140"
         custom
-        v-slot="{ isActive }"
+        v-slot="{ isActive, navigate }"
       >
-        <i :class="tab.icon" class="w-5 h-5" />
-        {{ tab.name }}
-        <template v-if="isActive">
-          <div class="absolute top-0 left-[24%] right-[24%] h-[2px] bg-gradient-to-r from-magenta to-cyan rounded-full" />
-        </template>
+        <a
+          class="flex flex-col items-center justify-center gap-0.5 min-h-[46px] w-full"
+          @click="navigate"
+          href="javascript:void(0)"
+        >
+          <i :class="tab.icon" class="w-5 h-5" />
+          {{ tab.name }}
+          <template v-if="isActive">
+            <div class="absolute top-0 left-[24%] right-[24%] h-[2px] bg-gradient-to-r from-magenta to-cyan rounded-full" />
+          </template>
+        </a>
       </router-link>
     </nav>
 
