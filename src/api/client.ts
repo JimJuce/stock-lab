@@ -72,9 +72,9 @@ export const screenApi = {
   // 获取所有可用筛选条件
   conditions: () => api.get<ScreenCondition[]>('/screen/conditions'),
 
-  // 执行筛选
-  run: (conditions: Record<string, any>, date?: string) =>
-    api.post<ScreenResult[]>('/screen/run', { conditions, date }),
+  // 执行筛选（支持分页）
+  run: (conditions: Record<string, any>, date?: string, page = 1, limit = 20) =>
+    api.post<{ data: ScreenResult[]; total: number; page: number; limit: number; totalPages: number }>('/screen/run', { conditions, date, page, limit }),
 
   // 预设策略
   strategies: () => api.get<Strategy[]>('/screen/strategies'),

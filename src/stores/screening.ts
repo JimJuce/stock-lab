@@ -40,15 +40,16 @@ export const useScreeningStore = defineStore('screening', () => {
     }
   }
 
-  // 执行筛选
-  async function runScreening(conditions?: Record<string, any>, date?: string) {
+  // 执行筛选（支持分页）
+  async function runScreening(conditions?: Record<string, any>, date?: string, page = 1, limit = 20) {
     loading.value = true
     error.value = null
     try {
       const cond = conditions || currentConditions.value
       const dt = date || selectedDate.value
-      results.value = await screenApi.run(cond, dt)
-      return results.value
+      const response = await screenApi.run(cond, dt, page, limit)
+      results.value = response.data
+      return response
     } catch (e: any) {
       error.value = e.message
       throw e

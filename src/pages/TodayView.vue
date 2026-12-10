@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useScreeningStore } from '@/stores/screening'
 import { useUserStore } from '@/stores/user'
 import Layout from '@/components/Layout.vue'
@@ -15,6 +15,8 @@ const loading = ref(false)
 const activeTab = ref<'all' | 'strict' | 'near' | 'up'>('all')
 const tableData = ref<any[]>([])
 const sortState = ref<{ key: string; order: 'asc' | 'desc' } | null>(null)
+const currentPage = ref(1)
+const pageSize = 20
 
 const today = computed(() => userStore.prefs.defaultDate)
 
@@ -47,6 +49,7 @@ async function loadData() {
       rank: i + 1,
       matched: r.matched?.join('、') || '—',
     }))
+    currentPage.value = 1
   } catch (e) {
     console.error(e)
   } finally {
@@ -76,12 +79,24 @@ const filteredData = computed(() => {
   return tableData.value.filter(r => r.tags?.includes(activeTab.value))
 })
 
+const paginatedData = computed(() => {
+  const start = (currentPage.value - 1) * pageSize
+  return filteredData.value.slice(start, start + pageSize)
+})
+
+const totalPages = computed(() => Math.ceil(filteredData.value.length / pageSize))
+
 const tabs = [
   { key: 'all', label: '全部' },
   { key: 'strict', label: '严格通过' },
   { key: 'near', label: '接近通过' },
   { key: 'up', label: '早盘涨停' },
 ] as const
+
+// 监听日期变化自动重载
+watch(today, () => {
+  loadData()
+})
 
 onMounted(() => {
   loadData()
@@ -125,18 +140,29 @@ onMounted(() => {
       <div class="panel">
         <DataTable
           :columns="columns"
-          :data="filteredData"
+          :data="paginatedData"
           row-key="code"
           :highlight-row="highlightRow"
           :sortable="true"
           @sort="handleSort"
           empty-text="正在加载筛选结果..."
         />
+        <div class="pagination flex items-center justify-center gap-2 mt-4" v-if="totalPages > 1">
+          <button @click="currentPage--" :disabled="currentPage <= 1" class="page-btn px-3 py-1.5 rounded border border-border bg-panel-2 text-text-dim hover:text-cyan hover:border-cyan transition disabled:opacity-35 disabled:cursor-not-allowed">
+            <i class="i-carbon-chevron-left w-4 h-4" />
+          </button>
+          <span class="page-info text-text-dim text-sm mono">
+            第 {{ currentPage }} / {{ totalPages }} 页 · 共 {{ filteredData.length }} 只
+          </span>
+          <button @click="currentPage++" :disabled="currentPage >= totalPages" class="page-btn px-3 py-1.5 rounded border border-border bg-panel-2 text-text-dim hover:text-cyan hover:border-cyan transition disabled:opacity-35 disabled:cursor-not-allowed">
+            <i class="i-carbon-chevron-right w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       <!-- Mobile Card List -->
       <div class="stock-card-list flex flex-col gap-2.5 lg:hidden">
-        <StockCard v-for="s in filteredData" :key="s.code" :stock="s" compact />
+        <StockCard v-for="s in paginatedData" :key="s.code" :stock="s" compact />
       </div>
     </div>
   </Layout>

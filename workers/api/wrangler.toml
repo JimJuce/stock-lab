@@ -7,8 +7,8 @@ compatibility_date = "2024-12-01"
 
 [[kv_namespaces]]
   binding = "CACHE"
-  id = "<your-kv-namespace-id>"
-  preview_id = "<your-preview-kv-namespace-id>"
+  id = "90f0e73b1b404d258aee43bbd9cd673a"
+  preview_id = "96347ec4e7004063a45757535b81899d"
 
 [build]
   command = ""

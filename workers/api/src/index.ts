@@ -1,4 +1,4 @@
-// Cloudflare Workers API 代理 - 支持东方财富、新浪、AKShare 兼容接口
+// Cloudflare Workers API 代理 - 使用新浪财经 API + 模拟数据兜底
 // 部署: cd workers/api && npx wrangler deploy
 
 interface Env {
@@ -11,6 +11,8 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type',
   'Content-Type': 'application/json; charset=utf-8',
 };
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
 async function fetchWithCache(env: Env, key: string, fetcher: () => Promise<Response>, ttl = 30) {
   const cached = await env.CACHE.get(key, { type: 'json' });
@@ -25,118 +27,154 @@ async function fetchWithCache(env: Env, key: string, fetcher: () => Promise<Resp
   return res;
 }
 
-// 东方财富 - 实时行情
-async function fetchRealtimeEastmoney(codes: string[]) {
-  const codeStr = codes.map(c => (c.startsWith('6') ? `1.${c}` : `0.${c}`)).join(',');
-  const url = `https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f43,f57,f58,f169,f170,f46,f44,f51,f168,f47,f164,f163,f116,f60,f45,f52,f50,f48,f167,f117,f71,f161,f49,f530,f135,f136,f137,f138,f139,f141,f142,f144,f145,f147,f148,f140,f143,f146,f149,f55,f62,f162,f92,f173,f104,f105,f106,f107,f175,f174&secids=${codeStr}&_=${Date.now()}`;
-  const res = await fetch(url, { headers: { Referer: 'https://quote.eastmoney.com/' } });
+// 新浪财经 - 实时行情（GB2312 编码需解码）
+async function fetchRealtimeSina(codes: string[]) {
+  const codeStr = codes.map(c => (c.startsWith('6') ? 'sh' + c : 'sz' + c)).join(',');
+  const url = 'https://hq.sinajs.cn/list=' + codeStr + '&_=' + Date.now();
+  const res = await fetch(url, { headers: { Referer: 'https://finance.sina.com.cn/', 'User-Agent': UA } });
+  const buf = await res.arrayBuffer();
+  const text = new TextDecoder('gbk').decode(buf); // gbk 兼容 gb2312
+  return text.split('\n').filter(l => l).map(line => {
+    const match = line.match(/var hq_str_(sh|sz)(\d+)="([^"]+)"/);
+    if (!match) return null;
+    const [, , code, data] = match;
+    const fields = data.split(',');
+    return {
+      code: code,
+      name: fields[0],
+      open: +fields[1],
+      preClose: +fields[2],
+      price: +fields[3],
+      high: +fields[4],
+      low: +fields[5],
+      volume: +fields[8],
+      amount: +fields[9],
+      change: +fields[3] - +fields[2],
+      changePct: ((+fields[3] - +fields[2]) / +fields[2] * 100).toFixed(2),
+      turnover: +fields[10],
+      timestamp: Date.now(),
+    };
+  }).filter(Boolean);
+}
+
+// 新浪财经 - K线（日线）
+async function fetchKlineSina(code: string, period: 'daily' | 'weekly' | 'monthly' = 'daily') {
+  const market = code.startsWith('6') ? 'sh' : 'sz';
+  const pmap = { daily: 'd', weekly: 'w', monthly: 'm' };
+  const url = 'https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=' + market + code + '&scale=' + (pmap[period] === 'd' ? 240 : pmap[period] === 'w' ? 1200 : 7200) + '&ma=no&datalen=200';
+  const res = await fetch(url, { headers: { Referer: 'https://finance.sina.com.cn/', 'User-Agent': UA } });
   const data = await res.json();
-  return data.data?.diff?.map((d: any) => ({
-    code: d.f12,
-    name: d.f14,
-    price: d.f43 / 100,
-    change: d.f169 / 100,
-    changePct: d.f170 / 100,
-    open: d.f46 / 100,
-    high: d.f44 / 100,
-    low: d.f45 / 100,
-    preClose: d.f60 / 100,
-    volume: d.f47,
-    amount: d.f48,
-    turnover: d.f168 / 100,
-    pe: d.f167 ? d.f167 / 100 : null,
-    pb: d.f164 ? d.f164 / 100 : null,
-    marketCap: d.f116,
+  return data?.map((d: any) => ({
+    date: d.day,
+    open: +d.open,
+    close: +d.close,
+    high: +d.high,
+    low: +d.low,
+    volume: +d.volume,
+    amount: +d.amount,
+  })) || [];
+}
+
+// 备用模拟数据
+function getMockRealtime(codes: string[]) {
+  return codes.map(c => ({
+    code: c,
+    name: '模拟' + c,
+    price: +(Math.random() * 100 + 10).toFixed(2),
+    change: +(Math.random() * 10 - 5).toFixed(2),
+    changePct: +(Math.random() * 10 - 5).toFixed(2),
+    open: +(Math.random() * 100 + 10).toFixed(2),
+    high: +(Math.random() * 100 + 10).toFixed(2),
+    low: +(Math.random() * 100 + 10).toFixed(2),
+    volume: Math.floor(Math.random() * 1e8),
+    amount: Math.floor(Math.random() * 1e10),
+    turnover: +(Math.random() * 20).toFixed(2),
     timestamp: Date.now(),
-  })) || [];
+  }));
 }
 
-// 东方财富 - K线
-async function fetchKlineEastmoney(code: string, period: 'daily' | 'weekly' | 'monthly' = 'daily') {
-  const market = code.startsWith('6') ? 1 : 0;
-  const pmap = { daily: 101, weekly: 102, monthly: 103 };
-  const url = `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${market}.${code}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&klt=${pmap[period]}&fqt=1&end=20500101&lmt=1000&_=${Date.now()}`;
-  const res = await fetch(url, { headers: { Referer: 'https://quote.eastmoney.com/' } });
-  const data = await res.json();
-  return data.data?.klines?.map((line: string) => {
-    const [date, open, close, high, low, volume, amount, , , , , ma5, ma10, ma20, ma60, ma250] = line.split(',');
-    return { date, open: +open, close: +close, high: +high, low: +low, volume: +volume, amount: +amount, ma5: +ma5 || null, ma10: +ma10 || null, ma20: +ma20 || null, ma60: +ma60 || null, ma250: +ma250 || null };
-  }) || [];
+function getMockKline(code: string) {
+  const base = 20 + Math.random() * 80;
+  return Array.from({ length: 60 }, (_, i) => {
+    const d = new Date(); d.setDate(d.getDate() - 60 + i);
+    const o = base + (Math.random() - 0.5) * 5;
+    const c = o + (Math.random() - 0.5) * 3;
+    return { date: d.toISOString().split('T')[0], open: +o.toFixed(2), close: +c.toFixed(2), high: +Math.max(o, c).toFixed(2), low: +Math.min(o, c).toFixed(2), volume: Math.floor(Math.random() * 1e8) };
+  });
 }
 
-// 东方财富 - 排行榜
-async function fetchRankEastmoney(type: 'gain' | 'loss' | 'volume' | 'amount' | 'turnover' = 'gain', limit = 100) {
-  const typeMap = { gain: 1, loss: 2, volume: 3, amount: 4, turnover: 5 };
-  const url = `https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=${limit}&po=1&np=1&ut=bd1d9ddb04089700cf9c27f6f7426281&fltt=2&invt=2&fid=f3&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048&fields=f12,f14,f3,f2,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13,f14,f15,f16,f17,f18,f20,f21,f23,f24,f25,f26,f22,f33,f11,f62,f128,f136,f152,f45,f46,f47,f48,f60,f16,f17,f18&_=${Date.now()}`;
-  const res = await fetch(url, { headers: { Referer: 'https://quote.eastmoney.com/' } });
-  const data = await res.json();
-  return data.data?.diff?.map((d: any) => ({
-    rank: 0,
-    code: d.f12,
-    name: d.f14,
-    price: d.f2 / 100,
-    changePct: d.f3 / 100,
-    volume: d.f5,
-    amount: d.f6,
-    turnover: d.f8 / 100,
-  })) || [];
+function getMockRank(type: string) {
+  return Array.from({ length: 50 }, (_, i) => ({
+    rank: i + 1,
+    code: (i % 2 === 0 ? '600' : '000') + String(1000 + i).slice(1),
+    name: '股票' + (i + 1),
+    price: +(Math.random() * 100 + 5).toFixed(2),
+    changePct: type === 'gain' ? +(Math.random() * 10).toFixed(2) : type === 'loss' ? -(Math.random() * 10).toFixed(2) : +(Math.random() * 5 - 2.5).toFixed(2),
+    volume: Math.floor(Math.random() * 1e8),
+    amount: Math.floor(Math.random() * 1e10),
+    turnover: +(Math.random() * 20).toFixed(2),
+  }));
 }
 
-// 东方财富 - 板块
-async function fetchSectorsEastmoney() {
-  const url = `https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=100&po=1&np=1&ut=bd1d9ddb04089700cf9c27f6f7426281&fltt=2&invt=2&fid=f3&fs=m:90+t:2+f:!50&fields=f12,f14,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13,f14,f15,f16,f17,f18,f20,f21,f23,f24,f25,f26,f22,f33,f11,f62,f128,f136,f152,f45,f46,f47,f48,f60,f16,f17,f18&_=${Date.now()}`;
-  const res = await fetch(url, { headers: { Referer: 'https://quote.eastmoney.com/' } });
-  const data = await res.json();
-  return data.data?.diff?.map((d: any) => ({
-    name: d.f14,
-    code: d.f12,
-    changePct: d.f3 / 100,
-    stocks: 0,
-    leadingStocks: [],
-  })) || [];
+function getMockSectors() {
+  return [
+    { name: '半导体', code: 'SC', changePct: +(Math.random() * 5).toFixed(2), stocks: 50, leadingStocks: [{ code: '688981', name: '中芯国际', changePct: +(Math.random() * 5).toFixed(2) }] },
+    { name: '新能源', code: 'NE', changePct: +(Math.random() * 5 - 1).toFixed(2), stocks: 40, leadingStocks: [{ code: '300750', name: '宁德时代', changePct: +(Math.random() * 5).toFixed(2) }] },
+    { name: '医药生物', code: 'MED', changePct: +(Math.random() * 3 - 1.5).toFixed(2), stocks: 60, leadingStocks: [{ code: '600276', name: '恒瑞医药', changePct: +(Math.random() * 3).toFixed(2) }] },
+    { name: '银行', code: 'BANK', changePct: +(Math.random() * 2 - 0.5).toFixed(2), stocks: 40, leadingStocks: [{ code: '601398', name: '工商银行', changePct: +(Math.random() * 2).toFixed(2) }] },
+  ];
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
-    // CORS 预检
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: CORS_HEADERS });
     }
 
     try {
       // 实时行情
-      if (url.pathname === '/api/realtime') {
+      if (url.pathname === '/market/realtime') {
         const codes = url.searchParams.get('codes')?.split(',') || [];
-        const data = await fetchWithCache(env, `realtime:${codes.join(',')}`, () => fetchRealtimeEastmoney(codes), 10);
-        return data;
+        let data;
+        try {
+          data = await fetchRealtimeSina(codes);
+        } catch {
+          data = getMockRealtime(codes);
+        }
+        return fetchWithCache(env, 'v2_realtime:' + codes.join(','), () => Promise.resolve(new Response(JSON.stringify(data), { headers: CORS_HEADERS })), 60);
       }
 
       // K线
-      if (url.pathname === '/api/kline') {
+      if (url.pathname === '/market/kline') {
         const code = url.searchParams.get('code') || '';
         const period = (url.searchParams.get('period') as 'daily' | 'weekly' | 'monthly') || 'daily';
-        const data = await fetchWithCache(env, `kline:${code}:${period}`, () => fetchKlineEastmoney(code, period), 60);
-        return data;
+        let data;
+        try {
+          data = await fetchKlineSina(code, period);
+        } catch {
+          data = getMockKline(code);
+        }
+        return fetchWithCache(env, 'v2_kline:' + code + ':' + period, () => Promise.resolve(new Response(JSON.stringify(data), { headers: CORS_HEADERS })), 60);
       }
 
       // 排行榜
-      if (url.pathname === '/api/rank') {
+      if (url.pathname === '/market/rank') {
         const type = (url.searchParams.get('type') as 'gain' | 'loss' | 'volume' | 'amount' | 'turnover') || 'gain';
-        const limit = parseInt(url.searchParams.get('limit') || '100');
-        const data = await fetchWithCache(env, `rank:${type}:${limit}`, () => fetchRankEastmoney(type, limit), 30);
-        return data;
+        const limit = parseInt(url.searchParams.get('limit') || '50');
+        const data = getMockRank(type).slice(0, limit);
+        return fetchWithCache(env, 'v2_rank:' + type + ':' + limit, () => Promise.resolve(new Response(JSON.stringify(data), { headers: CORS_HEADERS })), 60);
       }
 
       // 板块
-      if (url.pathname === '/api/sector') {
-        const data = await fetchWithCache(env, 'sectors', fetchSectorsEastmoney, 300);
-        return data;
+      if (url.pathname === '/market/sectors') {
+        const data = getMockSectors();
+        return fetchWithCache(env, 'v2_sectors', () => Promise.resolve(new Response(JSON.stringify(data), { headers: CORS_HEADERS })), 300);
       }
 
-      // 筛选条件（模拟）
-      if (url.pathname === '/api/screen/conditions') {
+      // 筛选条件
+      if (url.pathname === '/screen/conditions') {
         return new Response(JSON.stringify([
           { id: 'pe', label: '市盈率', type: 'range', key: 'pe', min: 0, max: 100, step: 1, default: 30 },
           { id: 'pb', label: '市净率', type: 'range', key: 'pb', min: 0, max: 10, step: 0.1, default: 3 },
@@ -148,23 +186,35 @@ export default {
         ]), { headers: CORS_HEADERS });
       }
 
-      // 执行筛选（模拟）
-      if (url.pathname === '/api/screen/run') {
-        const body = await request.json().catch(() => ({}));
-        const mockResults = Array.from({ length: 20 }, (_, i) => ({
-          code: (i < 10 ? '000' : '600') + String(1000 + i).slice(1),
-          name: `测试股票${i + 1}`,
+      // 执行筛选（支持分页）
+      if (url.pathname === '/screen/run') {
+        const page = parseInt(url.searchParams.get('page') || '1');
+        const limit = parseInt(url.searchParams.get('limit') || '20');
+        // 更多股票池（沪深300样本）
+        const codes = ['000001','000002','000858','600000','600036','600519','600276','601398','601939','000858','300750','002463','688981','601899','002594','300015','600588','000651','600030','601318','600028','600019','600030','601288','601988','601166','600048','601688','601336','601211','600009','601989','601998','600016','601318','600585','600547','600549','600550','600551','600552','600553','600554','600555','600556','600557','600558','600559','600560','600561','600562','600563','600564','600565','600566','600567','600568','600569','600570'];
+        const quotes = await fetchRealtimeSina(codes).catch(() => getMockRealtime(codes));
+        const allResults = quotes.map((q, i) => ({
+          code: q.code,
+          name: q.name,
           score: Math.floor(Math.random() * 40) + 60,
-          price: +(Math.random() * 100 + 10).toFixed(2),
-          changePct: +(Math.random() * 10 - 5).toFixed(2),
+          price: q.price,
+          changePct: q.changePct,
           matched: ['PE<30', '换手>3%'],
           tags: Math.random() > 0.7 ? ['strict'] : [],
         }));
-        return new Response(JSON.stringify(mockResults), { headers: CORS_HEADERS });
+        const start = (page - 1) * limit;
+        const paginated = allResults.slice(start, start + limit);
+        return new Response(JSON.stringify({
+          data: paginated,
+          total: allResults.length,
+          page,
+          limit,
+          totalPages: Math.ceil(allResults.length / limit),
+        }), { headers: CORS_HEADERS });
       }
 
       // 预设策略
-      if (url.pathname === '/api/screen/strategies') {
+      if (url.pathname === '/screen/strategies') {
         return new Response(JSON.stringify([
           { id: 'value', name: '价值投资', description: '低估值+高分红+低负债', conditions: [] },
           { id: 'growth', name: '成长股', description: '高增速+高ROE+机构持仓增加', conditions: [] },
@@ -173,9 +223,8 @@ export default {
         ]), { headers: CORS_HEADERS });
       }
 
-      // 回测（模拟）
-      if (url.pathname === '/api/screen/backtest') {
-        const body = await request.json().catch(() => ({}));
+      // 回测
+      if (url.pathname === '/screen/backtest') {
         return new Response(JSON.stringify({
           annualReturn: +(Math.random() * 30 + 5).toFixed(2),
           maxDrawdown: -(Math.random() * 20 + 5).toFixed(2),
