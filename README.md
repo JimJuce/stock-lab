@@ -265,4 +265,4 @@ MIT License - 详见 [LICENSE](LICENSE)
 
 ---
 
-**Star ⭐ 收藏，构建属于你的量化投研终端！**
+**Star ⭐ 收藏，构建属于你的量化投研终端！** 
