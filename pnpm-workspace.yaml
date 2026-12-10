@@ -1,3 +1,6 @@
+packages:
+  - .
+  - workers/api
 allowBuilds:
   esbuild: true
   vue-demi: true
