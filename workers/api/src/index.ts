@@ -186,10 +186,26 @@ export default {
         ]), { headers: CORS_HEADERS });
       }
 
-      // 执行筛选（支持分页）
+      // 执行筛选（支持分页） - 支持 GET (query params) 和 POST (JSON body)
       if (url.pathname === '/screen/run') {
-        const page = parseInt(url.searchParams.get('page') || '1');
-        const limit = parseInt(url.searchParams.get('limit') || '20');
+        let page = 1;
+        let limit = 20;
+        let conditions: Record<string, any> = {};
+        let date = new Date().toISOString().split('T')[0];
+
+        if (request.method === 'POST') {
+          try {
+            const body = await request.json();
+            conditions = body.conditions || {};
+            date = body.date || date;
+            page = body.page || 1;
+            limit = body.limit || 20;
+          } catch {}
+        } else {
+          page = parseInt(url.searchParams.get('page') || '1');
+          limit = parseInt(url.searchParams.get('limit') || '20');
+        }
+
         // 更多股票池（沪深300样本）
         const codes = ['000001','000002','000858','600000','600036','600519','600276','601398','601939','000858','300750','002463','688981','601899','002594','300015','600588','000651','600030','601318','600028','600019','600030','601288','601988','601166','600048','601688','601336','601211','600009','601989','601998','600016','601318','600585','600547','600549','600550','600551','600552','600553','600554','600555','600556','600557','600558','600559','600560','600561','600562','600563','600564','600565','600566','600567','600568','600569','600570'];
         const quotes = await fetchRealtimeSina(codes).catch(() => getMockRealtime(codes));
